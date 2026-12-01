@@ -11,6 +11,7 @@ open at closed Rite Aid stores are counted on the snapshot day itself.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from datetime import date
@@ -18,10 +19,37 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from backfill import active, chain_of, d  # noqa: E402
-from insurer import owner_of  # noqa: E402
+from insurer import brand_of, other_owned_of  # noqa: E402
+
 
 HC = {"CH", "FQHCLA", "FQHC638"}
-GROUPS = {"hc": HC, "cah": {"CAH"}, "dsh": {"DSH"}}
+HOSPITALS = {"DSH", "CAH", "RRC", "SCH", "PED", "CAN"}
+GROUPS = {"hc": HC, "ch": {"CH"}, "lookalike": {"FQHCLA"}, "cah": {"CAH"}, "dsh": {"DSH"}}
+BIG3 = ("CVS Health (Aetna, Caremark)", "Cigna (Express Scripts, Accredo)", "UnitedHealth (Optum)")
+# The count the essay sets itself against: Drug Channels, "The 340B Contract Pharmacy Market in 2026"
+# (2 June 2026), from HRSA's Contract Pharmacy Daily Report of 18 May 2026.
+DC_DAY = date(2026, 5, 18)
+# The owner rule as published on 23 Nov 2026 (one pattern per group, Genoa inside UnitedHealth,
+# Cystic Fibrosis Services unmatched), kept so the corrections note can print before and after.
+FIRST_RULE = [
+    ("CVS Health (Aetna, Caremark)", r"CVS ?SPECIALTY|CAREMARK|CVS/?SPECIALTY|PROCARE PHARMACY|CORAM|NOVOLOGIX|AETNA SPECIALTY"),
+    ("Cigna (Express Scripts, Accredo)", r"EXPRESS SCRIPTS|ACCREDO|CURASCRIPT|FREEDOM FERTILITY"),
+    ("UnitedHealth (Optum)", r"OPTUM|BRIOVA|DIPLOMAT|AVELLA|GENOA HEALTHCARE"),
+    ("Elevance (CarelonRx, BioPlus)", r"CARELON|INGENIORX|BIOPLUS"),
+    ("Humana (CenterWell)", r"CENTERWELL|HUMANA"),
+    ("Centene (AcariaHealth)", r"ACARIA"),
+    ("Blue plans (Prime Therapeutics)", r"PRIME THERAPEUTICS"),
+]
+FIRST_RES = [(n, re.compile(p)) for n, p in FIRST_RULE]
+
+
+def first_rule_owner(p: dict) -> str | None:
+    a = p.get("address") or {}
+    text = " ".join(str(x) for x in (p.get("name"), a.get("line1"), a.get("line2")) if x).upper()
+    for name, rx in FIRST_RES:
+        if rx.search(text):
+            return name
+    return None
 
 
 def main(snapshot: Path, out: Path) -> None:
@@ -38,10 +66,18 @@ def main(snapshot: Path, out: Path) -> None:
                 continue
             end = min(x for x in (pe, ee) if x) if (pe or ee) else None
             pstate = (p.get("address") or {}).get("state")
-            who = owner_of(p)
+            ob = brand_of(p)
+            oo = other_owned_of(p)
+            who = ob[0] if ob else None
             rows.append(dict(eid=e.get("id_340b"), etype=e.get("entity_type"), begin=pb, end=end,
                              own_end=pe, away=bool(pstate and pstate != state), who=who,
-                             chain="insurer-owned" if who else chain_of(p), pid=p.get("pharmacy_id")))
+                             brand=ob[1] if ob else None, other=oo[1] if oo else None,
+                             first=first_rule_owner(p), city=(p.get("address") or {}).get("city"),
+                             pstate=pstate, name=p.get("name"), procare="PROCARE PHARMACY" in " ".join(
+                                 str(x) for x in (p.get("name"), (p.get("address") or {}).get("line1"),
+                                                  (p.get("address") or {}).get("line2")) if x).upper(),
+                             chain="insurer-owned" if who else ("Genoa" if oo else chain_of(p)),
+                             pid=p.get("pharmacy_id")))
 
     def on(day: date) -> list[dict]:
         return [r for r in rows if active(r["begin"], r["end"], day)]
@@ -61,11 +97,52 @@ def main(snapshot: Path, out: Path) -> None:
     e16 = {r["eid"] for r in J16}
     f["entities_insurer_share_2016"] = len({r["eid"] for r in J16 if r["who"]}) / len(e16)
     f["owners"] = dict(Counter(r["who"] for r in N if r["who"]).most_common())
+
+    # The owner-name list with counts: each brand that matched, its arrangements and pharmacy ids.
+    br: dict = defaultdict(lambda: [0, set(), 0])
+    for r in N:
+        k = (r["who"], r["brand"]) if r["who"] else (("UnitedHealth (Optum)", r["other"]) if r["other"] else None)
+        if k:
+            br[k][0] += 1
+            br[k][1].add(r["pid"])
+            br[k][2] += r["away"]
+    f["brands"] = [{"owner": o, "brand": b, "arrangements": v[0], "pharmacies": len(v[1]),
+                    "away_rate": v[2] / v[0], "counted": (o, b) not in {("UnitedHealth (Optum)", "Genoa Healthcare")}}
+                   for (o, b), v in sorted(br.items(), key=lambda kv: -kv[1][0])]
+    gn = [r for r in N if r["other"]]
+    f["genoa"] = {"arrangements": len(gn), "pharmacies": len({r["pid"] for r in gn}),
+                  "entities": len({r["eid"] for r in gn}), "away_rate": share(gn, lambda r: r["away"])}
+    big3 = lambda xs: sum(1 for r in xs if r["who"] in BIG3)  # noqa: E731
+    # ProCare Pharmacy and ProCare Pharmacy Direct, under any CVS brand: the registry does not show what
+    # kind of pharmacy each is (some are central-fill or specialty sites, one is a CVS store).
+    pc = [r for r in N if r["who"] and r["procare"]]
+    procare = len(pc)
+    first = sum(1 for r in N if r["first"])
+    first_big3 = sum(1 for r in N if r["first"] in BIG3)
+    f["band"] = {
+        "first_published": {"share": first / len(N), "insurer": first, "big3": first_big3},
+        "with_genoa": {"share": (f["insurer"] + len(gn)) / len(N), "insurer": f["insurer"] + len(gn), "big3": big3(N) + len(gn)},
+        "headline": {"share": f["insurer_share"], "insurer": f["insurer"], "big3": big3(N)},
+        "without_procare": {"share": (f["insurer"] - procare) / len(N), "insurer": f["insurer"] - procare, "big3": big3(N) - procare},
+    }
+    f["procare"] = {"arrangements": procare, "pharmacies": len({r["pid"] for r in pc}),
+                    "cities": dict(Counter(f"{r['city']}, {r['pstate']}" for r in pc).most_common(6))}
+    f["big3_now"] = big3(N)
+    f["big3_2020"] = big3(on(date(2020, 1, 1)))
+
+    # The bridge to Drug Channels' count of 18 May 2026: in force that day, then rows that begin after it
+    # and by 1 July 2026 (the next quarter's start). Some of those were filed after 18 May, so it is an upper bound.
+    dc = on(DC_DAY)
+    soon = [r for r in rows if DC_DAY < r["begin"] <= date(2026, 7, 1) and (r["end"] is None or r["end"] > r["begin"])]
+    f["bridge"] = {"day": DC_DAY.isoformat(), "in_force": len(dc), "begin_by_jul": len(soon),
+                   "begin_on_jul1": sum(1 for r in soon if r["begin"] == date(2026, 7, 1)),
+                   "big3_in_force": big3(dc), "big3_begin_by_jul": big3(soon),
+                   "entities": len({r["eid"] for r in dc}), "pharmacies": len({r["pid"] for r in dc})}
     f["groups"] = {}
     for g, types in GROUPS.items():
         a17 = [r for r in J17 if r["etype"] in types]
         an = [r for r in N if r["etype"] in types]
-        f["groups"][g] = {"insurer_2017": share(a17, lambda r: r["who"]), "insurer_now": share(an, lambda r: r["who"]),
+        f["groups"][g] = {"arrangements_now": len(an), "insurer_2017": share(a17, lambda r: r["who"]), "insurer_now": share(an, lambda r: r["who"]),
                           "away_now": share(an, lambda r: r["away"]),
                           "insurer_of_away_now": share([r for r in an if r["away"]], lambda r: r["who"])}
 
@@ -79,6 +156,10 @@ def main(snapshot: Path, out: Path) -> None:
                 "other_rate": share(oth, lambda r: r["away"]), "insurer_rate": share(ins, lambda r: r["away"])}
     f["away"] = {"2017-01": away(date(2017, 1, 1)), "2019-01": away(date(2019, 1, 1)),
                  "2023-01": away(date(2023, 1, 1)), "now": away(now)}
+    # Of the rise in the cross-state share since January 2017, the points that are insurer-owned rows.
+    a0, a1 = f["away"]["2017-01"], f["away"]["now"]
+    f["away_rise"] = {"all": a1["share"] - a0["share"],
+                      "insurer": a1["share"] * a1["insurer_part"] - a0["share"] * a0["insurer_part"]}
 
     # New arrangements by quarter start, 2022 to now, and those registered to start after the snapshot.
     q = defaultdict(lambda: [0, 0])
@@ -95,18 +176,25 @@ def main(snapshot: Path, out: Path) -> None:
     f["pending_day"] = min(r["begin"] for r in later).isoformat() if later else None
     f["pending"] = len(later)
     f["pending_insurer"] = sum(1 for r in later if r["who"])
+    f["pending_days"] = sorted({r["begin"].isoformat() for r in later})
+    f["insurer_share_with_pending"] = (f["insurer"] + f["pending_insurer"]) / (len(N) + len(later))
 
     # Hospitals and health centers, first of each month from 2017.
     months = [date(y, m, 1) for y in range(2017, now.year + 1) for m in range(1, 13) if date(y, m, 1) <= now]
-    dsh, hc = [], []
+    dsh, hc, hosp, rrc = [], [], [], []
     for m in months:
         xs = on(m)
         dsh.append(sum(1 for r in xs if r["etype"] == "DSH"))
         hc.append(sum(1 for r in xs if r["etype"] in HC))
+        hosp.append(sum(1 for r in xs if r["etype"] in HOSPITALS))
+        rrc.append(sum(1 for r in xs if r["etype"] == "RRC"))
     pk = max(range(len(dsh)), key=lambda i: dsh[i])
     f["dsh_peak_month"], f["dsh_peak"], f["dsh_now"] = months[pk].isoformat()[:7], dsh[pk], dsh[-1]
     f["hc_at_dsh_peak"], f["hc_now"] = hc[pk], hc[-1]
     f["hc_share_now"], f["dsh_share_now"] = hc[-1] / len(N), dsh[-1] / len(N)
+    f["hospitals_at_dsh_peak"], f["hospitals_now"] = hosp[pk], hosp[-1]
+    f["rrc_at_dsh_peak"], f["rrc_now"] = rrc[pk], rrc[-1]
+    f["entity_types_now"] = dict(Counter(r["etype"] for r in N).most_common())
 
     # Yearly ending rate: arrangements in force on 1 January that ended within the year.
     f["ending_rate"] = {}
@@ -123,7 +211,7 @@ def main(snapshot: Path, out: Path) -> None:
             out["all"].add(r["pid"])
         return out
     a, b = ids(date(2023, 10, 1)), ids(now)
-    f["pharmacies"] = {g: [len(a[g]), len(b[g])] for g in ("all", "Rite Aid", "Walgreens", "CVS", "insurer-owned")}
+    f["pharmacies"] = {g: [len(a[g]), len(b[g])] for g in ("all", "Rite Aid", "Walgreens", "CVS", "insurer-owned", "Genoa")}
     f["pharmacy_peak"] = None
     best = (0, None)
     for m in months:
@@ -133,12 +221,15 @@ def main(snapshot: Path, out: Path) -> None:
     f["pharmacy_peak"] = [best[1].isoformat()[:7], best[0]]
     f["insurer_left"] = len(a["insurer-owned"] - b["insurer-owned"])
     f["insurer_joined"] = len(b["insurer-owned"] - a["insurer-owned"])
+    f["genoa_left"] = len(a["Genoa"] - b["Genoa"])
+    f["genoa_joined"] = len(b["Genoa"] - a["Genoa"])
 
     # Rows still open at Rite Aid on the snapshot day.
     ra = [r for r in rows if r["chain"] == "Rite Aid" and active(r["begin"], r["end"], taken)]
     f["rite_aid_open"] = {"arrangements": len(ra), "pharmacies": len({r["pid"] for r in ra}),
                           "entities": len({r["eid"] for r in ra}),
-                          "health_center_share": share(ra, lambda r: r["etype"] in HC)}
+                          "health_center_share": share(ra, lambda r: r["etype"] in HC),
+                          "names": dict(Counter(r["name"] for r in ra).most_common(5))}
 
     out.write_text(json.dumps(f, indent=1, sort_keys=True), encoding="utf-8")
     print(json.dumps(f, indent=1, sort_keys=True))

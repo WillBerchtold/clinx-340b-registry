@@ -5,7 +5,8 @@ insurer or a pharmacy benefit manager, split by whether the pharmacy is in anoth
 
 Same in-force rule and the same out-of-state test as backfill.py (the pharmacy's address state
 differs from the entity's street-address state). A pharmacy counts as insurer-owned when its name
-or address lines match one of the brands in OWNERS. Names only, as in backfill.CHAINS: the
+or address lines match one of the brands in BRANDS (Genoa's clinic pharmacies, in OTHER_OWNED, are
+left out of the series). Names only, as in backfill.CHAINS: the
 registry records no owner. Writes
 {"months": [...], "arrangements": [...], "out_of_state": [...], "insurer": [...],
  "insurer_out": [...], "owners": {owner: arrangements in the last month}}.
@@ -24,25 +25,77 @@ sys.path.insert(0, str(Path(__file__).parent))
 from backfill import active, d, months  # noqa: E402
 
 # Specialty, mail, infusion and long-term-care pharmacies, by the insurer or PBM group that owns them.
-OWNERS = [
-    ("CVS Health (Aetna, Caremark)", r"CVS ?SPECIALTY|CAREMARK|CVS/?SPECIALTY|PROCARE PHARMACY|CORAM|NOVOLOGIX|AETNA SPECIALTY"),
-    ("Cigna (Express Scripts, Accredo)", r"EXPRESS SCRIPTS|ACCREDO|CURASCRIPT|FREEDOM FERTILITY"),
-    ("UnitedHealth (Optum)", r"OPTUM|BRIOVA|DIPLOMAT|AVELLA|GENOA HEALTHCARE"),
-    ("Elevance (CarelonRx, BioPlus)", r"CARELON|INGENIORX|BIOPLUS"),
-    ("Humana (CenterWell)", r"CENTERWELL|HUMANA"),
-    ("Centene (AcariaHealth)", r"ACARIA"),
-    ("Blue plans (Prime Therapeutics)", r"PRIME THERAPEUTICS"),
+# Each group is a list of (brand, pattern); the first brand whose pattern matches the pharmacy's name or
+# address lines wins, in this order. Corrected 1 Dec 2026: Optum's Genoa pharmacies, which sit inside
+# behavioral-health clinics, moved to OTHER_OWNED; Elevance's label names BioPlus only (the pharmacies
+# carrying the CarelonRx name are CVS pharmacies, matched to CVS first). Cystic Fibrosis Services in
+# Frisco, Texas, stays unmatched: its registry name reads "DBA Walgreens Specialty Pharmacy".
+BRANDS = [
+    ("CVS Health (Aetna, Caremark)", [
+        ("ProCare Pharmacy", r"PROCARE PHARMACY"),  # first: some ProCare names also read "CVS/Specialty"
+        ("CVS Specialty", r"CVS ?SPECIALTY|CVS/?SPECIALTY"),
+        ("Caremark", r"CAREMARK"),
+        ("Coram", r"CORAM"),
+        ("NovoLogix", r"NOVOLOGIX"),
+        ("Aetna Specialty", r"AETNA SPECIALTY"),
+    ]),
+    ("Cigna (Express Scripts, Accredo)", [
+        ("Express Scripts", r"EXPRESS SCRIPTS"),
+        ("Accredo", r"ACCREDO"),
+        ("CuraScript", r"CURASCRIPT"),
+        ("Freedom Fertility", r"FREEDOM FERTILITY"),
+    ]),
+    ("UnitedHealth (Optum)", [
+        ("Optum", r"OPTUM"),
+        ("BriovaRx", r"BRIOVA"),
+        ("Diplomat", r"DIPLOMAT"),
+        ("Avella", r"AVELLA"),
+    ]),
+    ("Elevance (BioPlus)", [
+        ("BioPlus", r"BIOPLUS"),
+        ("IngenioRx", r"INGENIORX"),
+        ("CarelonRx", r"CARELON"),
+    ]),
+    ("Humana (CenterWell)", [("CenterWell", r"CENTERWELL|HUMANA")]),
+    ("Centene (AcariaHealth)", [("AcariaHealth", r"ACARIA")]),
+    ("Blue plans (Prime Therapeutics)", [("Prime Therapeutics", r"PRIME THERAPEUTICS")]),
 ]
+# Owned by an insurer group but not specialty, mail or infusion: counted apart, never in the series.
+OTHER_OWNED = [("UnitedHealth (Optum)", "Genoa Healthcare", r"GENOA HEALTHCARE")]
+OWNERS = [(n, "|".join(p for _, p in bs)) for n, bs in BRANDS]
 OWNER_RES = [(n, re.compile(p)) for n, p in OWNERS]
+BRAND_RES = [(n, b, re.compile(p)) for n, bs in BRANDS for b, p in bs]
+OTHER_RES = [(n, b, re.compile(p)) for n, b, p in OTHER_OWNED]
+
+
+def _text(p: dict) -> str:
+    a = p.get("address") or {}
+    return " ".join(str(x) for x in (p.get("name"), a.get("line1"), a.get("line2")) if x).upper()
+
+
+def brand_of(p: dict) -> tuple[str, str] | None:
+    """(owner, brand) for a specialty, mail or infusion pharmacy of an insurer group, else None."""
+    text = _text(p)
+    if any(rx.search(text) for _, _, rx in OTHER_RES):
+        return None
+    for owner, brand, rx in BRAND_RES:
+        if rx.search(text):
+            return owner, brand
+    return None
+
+
+def other_owned_of(p: dict) -> tuple[str, str] | None:
+    """(owner, brand) for an insurer group's pharmacy that is not specialty, mail or infusion."""
+    text = _text(p)
+    for owner, brand, rx in OTHER_RES:
+        if rx.search(text):
+            return owner, brand
+    return None
 
 
 def owner_of(p: dict) -> str | None:
-    a = p.get("address") or {}
-    text = " ".join(str(x) for x in (p.get("name"), a.get("line1"), a.get("line2")) if x).upper()
-    for name, rx in OWNER_RES:
-        if rx.search(text):
-            return name
-    return None
+    b = brand_of(p)
+    return b[0] if b else None
 
 
 def main(snapshot: Path, out: Path) -> None:
