@@ -75,10 +75,14 @@ The daily record starts on 23 November 2026. The monthly history back to 2010 on
 keeps its begin date and, once ended, its termination date, and every entity keeps its own. An
 arrangement is counted in force on a day D when it began on or before D and D is before its own
 termination date and its entity's. That is today's record of the past, not a copy of the past:
-records removed outright are missing, so the rebuild counts 2 to 7% fewer arrangements than were
-published in each year since 2017, and later corrections of dates show. "Out of state" compares
-the pharmacy's address with the entity's street address. Chains and insurer-owned pharmacies are
-matched by name, because the registry records no owner.
+records removed outright are missing, and later corrections of dates show. Against counts published
+from the live file, the rebuild runs 2.5 to 7% lower in the years checked (2016, 2017 and 2021 to
+2026; 2018 to 2020 were not checked). On 18 May 2026, contracts registered to start on 1 July 2026
+account for all but 1% of the gap. "Out of state" compares the pharmacy's address with the entity's
+street address. Chains and insurer-owned pharmacies are matched by name, because the registry
+records no owner. The insurer-owned names are listed brand by brand in `tools/insurer.py`;
+Optum's Genoa pharmacies, which sit inside behavioral-health clinics, are counted apart
+(corrected 1 Dec 2026).
 
 ```bash
 python3 -I tools/backfill.py base.json out/
