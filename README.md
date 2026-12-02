@@ -76,7 +76,7 @@ keeps its begin date and, once ended, its termination date, and every entity kee
 arrangement is counted in force on a day D when it began on or before D and D is before its own
 termination date and its entity's. That is today's record of the past, not a copy of the past:
 records removed outright are missing, and later corrections of dates show. Against counts published
-from the live file, the rebuild runs 2.5 to 7% lower in the years checked (2016, 2017 and 2021 to
+from the live file, the rebuild runs 2.5 to at least 6.6% lower in the years checked (2016, 2017 and 2021 to
 2026; 2018 to 2020 were not checked). On 18 May 2026, contracts registered to start on 1 July 2026
 account for all but 1% of the gap. "Out of state" compares the pharmacy's address with the entity's
 street address. Chains and insurer-owned pharmacies are matched by name, because the registry
