@@ -16,7 +16,8 @@ and clinic in the 340B drug pricing program, with its status, its addresses and 
 pharmacies. HRSA posts a fresh export of it every day. Each export shows the registry as it is
 that day. When a record is edited or deleted, the earlier version is not kept anywhere public.
 
-This repository keeps every day. Any day since the start can be rebuilt exactly, as it was.
+This repository keeps a copy for each day the run reached. Any day kept can be rebuilt exactly,
+as it was. Days not kept are listed below.
 
 ## What is kept
 
@@ -35,9 +36,9 @@ export is deleted inside the run that read it.
 |---|---|
 | `bases.json` | Each full copy: its day, size, SHA-256 and address |
 | Releases `base-YYYY-MM-DD` | A full copy of the registry, one a month (about 23 MB, gzipped JSON) |
-| `days/YYYY/YYYY-MM-DD.delta.json.gz` | One day: the full record of every entity that is new or changed since the day before, and the 340B ID of every entity that is gone |
-| `days/YYYY/YYYY-MM-DD.md` | The same day as a plain report: what was added, removed, terminated, reinstated or changed |
-| `tools/history.py` | Makes, applies and checks deltas; rebuilds a day |
+| `days/YYYY/YYYY-MM-DD.delta.json.gz` | One day: the full record of every entity that is new or changed since the last day kept, and the 340B ID of every entity that is gone |
+| `days/YYYY/YYYY-MM-DD.md` | The same day as a plain report: what was added, removed, terminated, reinstated or changed. For a day not kept, a short note instead |
+| `tools/history.py` | Makes, applies and checks deltas; rebuilds a day; lists the days not kept (`gaps`) and writes them down (`gap-notes`) |
 | `tools/daily.sh` | The daily run |
 | `tools/backfill.py` | Rebuilds the monthly history since 2010 from the dates one full copy carries |
 | `tools/site_data.py` | Packs backfill.py's tables into the file the [registry history page](https://clinx.org/registry/) draws |
@@ -99,9 +100,27 @@ A scheduled job ([daily.yml](.github/workflows/daily.yml)) runs every morning:
 4. If the change looks unusual (the registry much shorter, or far more changed than on an
    ordinary day), the run stops, keeps nothing and opens an issue. A person looks before that
    day is kept.
-5. Otherwise the day's delta and report are committed.
+5. Otherwise the day's delta and report are committed. If any day was missed since the last day
+   kept, `history.py gap-notes` writes a note for it and flags it at the top of the new report.
 
 If HRSA has not posted a newer export, nothing is kept that day.
+
+## Days not kept
+
+HRSA's export is the registry as it stands at the moment it is made, and HRSA keeps no earlier
+ones. A day is kept only if a run pulls the export during that day, in US Eastern time. A day no
+run pulled cannot be recovered. Each one has a short note in `days/`, and the next day's report
+says at the top that it covers more than one day.
+
+| Day | Why | Where its changes appear |
+|---|---|---|
+| 2026-12-02 | No run pulled the export during that day, in US Eastern time. The export is dated by the day it is pulled, so a day no run reaches cannot be had afterwards | [2026-12-03](days/2026/2026-12-03.md), which compares with 2026-12-01 |
+
+To list them:
+
+```bash
+python3 -I tools/history.py gaps
+```
 
 ## What it does not show
 
@@ -110,7 +129,7 @@ If HRSA has not posted a newer export, nothing is kept that day.
   arrangement keeps its start date, and ended arrangements stay listed with the day they ended.
   Those dates say something about earlier years, but they are HRSA's record as it stands now,
   not a copy of how it stood then.
-- Days HRSA did not post, or days the run could not reach the page.
+- Days HRSA did not post, or days the run could not reach the page. See [Days not kept](#days-not-kept).
 
 ## Source
 
