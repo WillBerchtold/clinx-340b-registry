@@ -16,12 +16,18 @@ kept in 340B ID order, as `opais snapshot` writes them.
   record OLD NEW                 write days/YYYY/<day>.delta.json.gz, apply it back to OLD and
                                  confirm it gives NEW (stops if not)
   base   NEW OUT.json.gz         write NEW as a full copy, ready to attach to a release
+  gaps                           list the days not kept between the first and the last day
+                                 kept (a delta that starts more than one day before it ends)
+  gap-notes                      for each day not kept, write days/YYYY/<day>.md if it is
+                                 missing, and flag it once at the top of the next day's report;
+                                 never touches a delta and never fails the run
 
 Standard library only. Run with python3 -I.
 """
 
 from __future__ import annotations
 
+import datetime
 import gzip
 import hashlib
 import json
@@ -139,6 +145,96 @@ def write_base(new: Path, out: Path) -> None:
             f.write(block)
 
 
+def spans(days: Path) -> list[tuple[str, str]]:
+    """The (from_date, to_date) of every delta in days/, in order.
+
+    Each delta is named for its day and starts from the day kept before it, so the names
+    give the answer. Only the first delta is opened, for the day of the full copy it follows.
+    """
+    names = sorted(p.name[:10] for p in days.glob("*/*.delta.json.gz"))
+    if not names:
+        return []
+    first = str(load(days / names[0][:4] / f"{names[0]}.delta.json.gz")["from_date"])
+    return list(zip([first, *names[:-1]], names))
+
+
+def gaps(days: Path) -> list[tuple[list[str], str, str]]:
+    """The days not kept: for each delta that starts more than one day before it ends, the
+    days in between, the last day kept before them and the next day kept."""
+    out = []
+    for start, end in spans(days):
+        a, b = datetime.date.fromisoformat(start), datetime.date.fromisoformat(end)
+        missing = [(a + datetime.timedelta(n)).isoformat() for n in range(1, (b - a).days)]
+        if missing:
+            out.append((missing, start, end))
+    return out
+
+
+def link(from_day: str, to_day: str) -> str:
+    """A relative link from the file of one day to the file of another."""
+    name = f"{to_day}.md"
+    return name if from_day[:4] == to_day[:4] else f"../{to_day[:4]}/{name}"
+
+
+def listed(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def gap_note(day: str, before: str, after: str) -> str:
+    return (
+        f"# No copy was kept on {day}\n\n"
+        f"No export of the registry was kept for this day. HRSA publishes only the current "
+        f"export, so the registry as it stood on {day} cannot be rebuilt.\n\n"
+        f"- Last day kept before it: {before}\n"
+        f"- Next day kept: {after}\n\n"
+        f"The report of {after} ([{after}.md]({link(day, after)})) compares that day with "
+        f"{before}. It shows the net difference between the two: a change first seen there was "
+        f"made some time after the export of {before} was pulled and before the export of "
+        f"{after} was pulled. A change made and undone in between does not appear.\n"
+    )
+
+
+def gap_line(missing: list[str], before: str, after: str) -> str:
+    links = ", ".join(f"[{m}.md]({link(after, m)})" for m in missing)
+    return (f"> No copy was kept on {listed(missing)}. This report compares {before} with "
+            f"{after} and holds the net difference between them; a change made and undone in "
+            f"between does not appear. See {links}.")
+
+
+def gap_notes(days: Path) -> list[str]:
+    """Write down each day not kept. Safe to run again: an existing note is never rewritten,
+    the flag goes into the next report only once, and no delta is touched."""
+    done = []
+    for missing, before, after in gaps(days):
+        for day in missing:
+            note = days / day[:4] / f"{day}.md"
+            try:
+                if not note.exists():
+                    note.parent.mkdir(parents=True, exist_ok=True)
+                    note.write_text(gap_note(day, before, after), encoding="utf-8")
+                    done.append(f"wrote {note.relative_to(days.parent)}")
+            except OSError as e:
+                done.append(f"could not write the note of {day}: {e}")
+        report = days / after[:4] / f"{after}.md"
+        line = gap_line(missing, before, after)
+        try:
+            if not report.exists():
+                continue
+            text = report.read_text(encoding="utf-8")
+            if line in text:
+                continue
+            title, _, rest = text.partition("\n")
+            if title.startswith("# "):
+                text = f"{title}\n\n{line}\n\n" + rest.lstrip("\n")
+            else:
+                text = f"{line}\n\n{text}"
+            report.write_text(text, encoding="utf-8")
+            done.append(f"flagged {report.relative_to(days.parent)}")
+        except OSError as e:
+            done.append(f"could not flag the report of {after}: {e}")
+    return done
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(__doc__)
@@ -181,6 +277,21 @@ def main(argv: list[str]) -> int:
     if cmd == "base" and len(args) == 2:
         write_base(args[0], args[1])
         print(f"{args[1].name}: {args[1].stat().st_size:,} bytes, sha256 {sha256(args[1])}")
+        return 0
+    if cmd == "gaps" and not args:
+        found = gaps(DAYS)
+        for missing, before, after in found:
+            for day in missing:
+                print(f"{day} not kept (the report of {after} compares with {before})")
+        if not found:
+            print("no days missing")
+        return 0
+    if cmd == "gap-notes" and not args:
+        try:
+            done = gap_notes(DAYS)
+        except Exception as e:  # noqa: BLE001 (a note is never worth failing the run)
+            done = [f"could not write the notes of days not kept: {e}"]
+        print("\n".join(done) if done else "gap notes: nothing to write")
         return 0
     print(__doc__)
     return 2

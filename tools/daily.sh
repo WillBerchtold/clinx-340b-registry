@@ -5,7 +5,8 @@
 #   2. make a snapshot of it, without people (opais snapshot), and delete the raw file
 #   3. rebuild the last recorded day from the newest full copy and the deltas
 #   4. compare the two (opais changes): a plain report, and the tripwire
-#   5. keep the day as a delta, checked by rebuilding the new day from it
+#   5. keep the day as a delta, checked by rebuilding the new day from it; if days were
+#      missed since the last day kept, write each down (history.py gap-notes)
 #   6. on the first run of a month, also write a new full copy for a release
 #
 # Needs: OPAIS_DIR (a checkout of clinx-radar), uv, python3, curl.
@@ -79,9 +80,11 @@ if [[ $code -eq 3 ]]; then
   printf '\n> Kept after a person looked: the tripwire gave a reason this day (see above).\n' \
     >> "days/${day:0:4}/$day.md"
 fi
-cp "days/${day:0:4}/$day.md" "$out/report.md"
 
 python3 -I tools/history.py record "$work/old.json" "$work/new.json"
+# Days missed since the last day kept are written down and flagged in this day's report.
+python3 -I tools/history.py gap-notes || echo "Could not write the notes of days not kept."
+cp "days/${day:0:4}/$day.md" "$out/report.md"
 
 python3 -I - "$work/changes.json" "$day" > "$out/line.txt" <<'PY'
 import json, sys
