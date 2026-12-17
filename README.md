@@ -40,6 +40,7 @@ export is deleted inside the run that read it.
 | `days/YYYY/YYYY-MM-DD.md` | The same day as a plain report: what was added, removed, terminated, reinstated or changed. For a day not kept, a short note instead |
 | `tools/history.py` | Makes, applies and checks deltas; rebuilds a day; lists the days not kept (`gaps`) and writes them down (`gap-notes`) |
 | `tools/daily.sh` | The daily run |
+| `tools/alert.sh` | Opens, or closes, the one issue the daily run keeps for a failure |
 | `tools/backfill.py` | Rebuilds the monthly history since 2010 from the dates one full copy carries |
 | `tools/site_data.py` | Packs backfill.py's tables into the file the [registry history page](https://clinx.org/registry/) draws |
 | `tools/cohorts.py`, `tools/concentration.py`, `tools/insurer.py` | The page's charts by start year, by pharmacy size and by pharmacy owner |
@@ -104,6 +105,10 @@ A scheduled job ([daily.yml](.github/workflows/daily.yml)) runs every morning:
    kept, `history.py gap-notes` writes a note for it and flags it at the top of the new report.
 
 If HRSA has not posted a newer export, nothing is kept that day.
+
+A failed or stopped run opens one issue, "Daily run failed"; a later failure adds a comment to it, and the next run that passes closes it. Downloading the full copy is tried up to three times.
+
+Every pull request runs the tests (`python3 -I tools/test_gaps.py` and `python3 -I tools/test_download.py`), compiles every Python file and checks the daily script's syntax ([checks.yml](.github/workflows/checks.yml)). None of them reads the network.
 
 ## Days not kept
 
