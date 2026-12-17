@@ -5,8 +5,9 @@
 #    export is deleted inside the run and never uploaded.
 # 2. record: commits the delta and the report. On the first day kept in a month it also
 #    attaches a full copy to a release and names it in bases.json.
-# 3. report-failure: opens an issue when a run fails or the tripwire stops it. Nothing is kept
-#    that day; a person looks, and can run it again with "accept" ticked.
+# 3. alert: when a run fails or the tripwire stops it, nothing is kept that day. It opens one issue,
+#    "Daily run failed" (a later failure adds a comment to it), and the next run that passes closes
+#    it. A person looks, and can run it again with "accept" ticked.
 name: daily
 
 on:
@@ -94,9 +95,17 @@ jobs:
           if [ -f _new/_out/base-day.txt ]; then
             day="$(cat _new/_out/base-day.txt)"
             file="_new/_out/base-$day.json.gz"
-            gh release create "base-$day" "$file" --title "Full copy of $day" \
-              --notes "The whole registry as of the export of $day, without people. Rebuild any later day with tools/history.py."
-            python3 -I - "$day" "$file" "$GH_REPO" <<'PY'
+            if grep -qF "\"date\": \"$day\"" bases.json; then
+              echo "The full copy of $day is already named in bases.json; leaving it alone."
+            else
+              if gh release view "base-$day" > /dev/null 2>&1; then
+                # An earlier try made the release but did not finish. Nothing names it yet, so its file is replaced.
+                gh release upload "base-$day" "$file" --clobber
+              else
+                gh release create "base-$day" "$file" --title "Full copy of $day" \
+                  --notes "The whole registry as of the export of $day, without people. Rebuild any later day with tools/history.py."
+              fi
+              python3 -I - "$day" "$file" "$GH_REPO" <<'PY'
           import hashlib, json, os, sys
           day, path, repo = sys.argv[1:]
           h = hashlib.sha256(open(path, "rb").read()).hexdigest()
@@ -106,6 +115,7 @@ jobs:
                                "url": f"https://github.com/{repo}/releases/download/base-{day}/{name}"})
           open("bases.json", "w").write(json.dumps(doc, indent=2) + "\n")
           PY
+            fi
           fi
       - name: Commit the day
         run: |
@@ -116,30 +126,37 @@ jobs:
           git add days bases.json
           git diff --cached --quiet || { git commit -m "${line:-Registry: one more day}"; git push; }
 
-  report-failure:
+  alert:
     needs: [day, record]
-    if: ${{ always() && (needs.day.result == 'failure' || needs.record.result == 'failure') }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      contents: read
       issues: write
     steps:
-      - name: Open an issue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open the alert, or close it
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DAY_RESULT: ${{ needs.day.result }}
+          RECORD_RESULT: ${{ needs.record.result }}
           TRIPWIRE: ${{ needs.day.outputs.tripwire }}
         run: |
-          if [ "$TRIPWIRE" = "true" ]; then
-            title="The tripwire stopped the day of $(date -u +%F)"
-            body="The day's change looked unusual, so nothing was kept. The report is in the run's files (day, _out/report.md). If the change is real, run the job again with \"accept\" ticked.
-
-          Run: $RUN_URL"
-          else
-            title="Daily run failed on $(date -u +%F)"
-            body="The run did not pass, so nothing was kept. The run's log names the step that failed.
-
-          Run: $RUN_URL"
+          # A job that ran out of time counts as cancelled. A skipped one did not run, so it says nothing.
+          stopped() { [ "$1" = failure ] || [ "$1" = cancelled ]; }
+          if stopped "$DAY_RESULT" || stopped "$RECORD_RESULT"; then
+            if [ "$TRIPWIRE" = "true" ]; then
+              text="The tripwire stopped the day: the day's change looked unusual, so nothing was kept. The report is in the run's files (day, _out/report.md). If the change is real, run the job again with \"accept\" ticked."
+            else
+              text="The run did not pass, so nothing was kept. The run's log names the step that failed."
+            fi
+            printf '%s\n\nRun: %s\n' "$text" "$RUN_URL" > "$RUNNER_TEMP/alert.txt"
+            sh tools/alert.sh open "Daily run failed" "$RUNNER_TEMP/alert.txt"
+          elif [ "$DAY_RESULT" = success ] && [ "$RECORD_RESULT" = success ]; then
+            sh tools/alert.sh close "Daily run failed" "The daily run passed: $RUN_URL"
           fi
-          gh issue create --title "$title" --body "$body"

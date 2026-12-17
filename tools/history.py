@@ -30,8 +30,12 @@ from __future__ import annotations
 import datetime
 import gzip
 import hashlib
+import http.client
 import json
+import shutil
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -124,11 +128,35 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+TRIES = 3
+WAIT_SECONDS = 20
+NO_ANSWER_SECONDS = 120
+
+
+def fetch(url: str, dest: Path) -> None:
+    """Download url to dest. No answer, a dropped connection or a 5xx is tried again after a
+    wait, three tries in all. A 401, 403, 429 or any other refusal is not asked again."""
+    for attempt in range(1, TRIES + 1):
+        try:
+            # a fixed https address
+            with urllib.request.urlopen(url, timeout=NO_ANSWER_SECONDS) as answer:  # noqa: S310
+                with open(dest, "wb") as out:
+                    shutil.copyfileobj(answer, out)
+            return
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == TRIES:
+                raise SystemExit(f"{url} answered {e.code} {e.reason}") from e
+        except (OSError, http.client.HTTPException) as e:
+            if attempt == TRIES:
+                raise SystemExit(f"{url} did not answer after {TRIES} tries: {e}") from e
+        time.sleep(WAIT_SECONDS * attempt)
+
+
 def latest(out: Path) -> str:
     base = bases()[-1]
     local = out.with_name(Path(base["url"]).name)
     if not local.exists() or sha256(local) != base["sha256"]:
-        urllib.request.urlretrieve(base["url"], local)  # noqa: S310 (a fixed https address)
+        fetch(base["url"], local)
     if sha256(local) != base["sha256"]:
         raise SystemExit(f"the full copy of {base['date']} does not match its fingerprint")
     day = load(local)

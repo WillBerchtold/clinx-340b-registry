@@ -1,0 +1,33 @@
+name: Checks
+
+# The tests, a compile of every Python file and a syntax check of the daily script, on every
+# pull request and every push to main. None of them reads the network. Locally: the three
+# commands below. Python is the runner's own; nothing is installed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests
+        run: |
+          python3 -I tools/test_gaps.py
+          python3 -I tools/test_download.py
+      - name: Every Python file compiles
+        run: python3 -I -m compileall -q tools
+      - name: The daily script has no syntax error
+        run: bash -n tools/daily.sh && sh -n tools/alert.sh
