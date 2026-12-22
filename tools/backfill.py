@@ -46,7 +46,8 @@ CHAINS = [
     ("Kroger", r"KROGER|FRED MEYER|RALPHS|KING SOOPERS|SMITH'?S FOOD|FRY'?S FOOD|DILLON|HARRIS TEETER|MARIANO|QFC|BAKER'?S|PICK ?N ?SAVE|CITY MARKET|JAY C"),
     ("Albertsons", r"ALBERTSON|SAFEWAY|JEWEL|VONS|ACME MARKETS|SHAW'?S|PAVILIONS|RANDALLS|TOM THUMB|UNITED SUPERMARKETS|CARRS"),
     ("Express Scripts / Accredo", r"EXPRESS SCRIPTS|ACCREDO|CURASCRIPT|FREEDOM FERTILITY"),
-    ("Optum", r"OPTUM|BRIOVA|DIPLOMAT"),
+    # "Diplomat" needs its second word: a pharmacy that is not Optum's stands on Diplomat Drive.
+    ("Optum", r"OPTUM|BRIOVA|DIPLOMAT (SPECIALTY|PHARMACY)"),
     ("Publix", r"PUBLIX"),
     ("H-E-B", r"\bH-?E-?B\b"),
     ("Costco", r"COSTCO"),

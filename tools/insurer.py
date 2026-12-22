@@ -48,7 +48,9 @@ BRANDS = [
     ("UnitedHealth (Optum)", [
         ("Optum", r"OPTUM"),
         ("BriovaRx", r"BRIOVA"),
-        ("Diplomat", r"DIPLOMAT"),
+        # The second word is needed: the address lines are read too, and ASPCares, a pharmacy that is not
+        # Optum's, stands on Diplomat Drive in Farmers Branch, Texas.
+        ("Diplomat", r"DIPLOMAT (SPECIALTY|PHARMACY)"),
         ("Avella", r"AVELLA"),
     ]),
     ("Elevance (BioPlus)", [
