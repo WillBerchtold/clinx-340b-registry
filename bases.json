@@ -11,6 +11,12 @@
       "bytes": 22964366,
       "sha256": "6893c12982dde07aee1c1453cfe50deb57315eedae4fa941371ae1263c2191ac",
       "url": "https://github.com/WillBerchtold/clinx-340b-registry/releases/download/base-2026-12-01/base-2026-12-01.json.gz"
+    },
+    {
+      "date": "2027-01-01",
+      "bytes": 23002322,
+      "sha256": "598e0685fc3812d39ec58c51eeb32339d8ad0572922803574260095129550435",
+      "url": "https://github.com/WillBerchtold/clinx-340b-registry/releases/download/base-2027-01-01/base-2027-01-01.json.gz"
     }
   ]
 }
